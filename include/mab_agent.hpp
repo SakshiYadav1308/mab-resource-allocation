@@ -4,19 +4,48 @@
 #include<vector>
 #include<cmath>
 #include<random>
+#include<windows.h>
+
+class WinLockGuard{
+    CRITICAL_SECTION *cs;
+public:
+    WinLockGuard(CRITICAL_SECTION * crit_sec):cs(crit_sec){
+        EnterCriticalSection(cs);
+    }
+    ~WinLockGuard(){
+        LeaveCriticalSection(cs);
+    }
+};
 
 class Agent{
 protected:
     int num_arms;
     std::vector<int>pull_counts;
     std::vector<double>q_values;
+
+    mutable CRITICAL_SECTION agent_cs;
+
+    
 public:
-    Agent(int arms):num_arms(arms),pull_counts(arms,0),q_values(arms,0.0){}
-    virtual ~Agent(){}
+    Agent(int arms):num_arms(arms),pull_counts(arms,0),q_values(arms,0.0){
+        InitializeCriticalSection(&agent_cs);
+    }
+    virtual ~Agent(){
+        DeleteCriticalSection(&agent_cs);
+    }
+    int get_total_pulls() const{
+        int total=0;
+        for(int count:pull_counts){
+            total+=count;
+        }
+        return total;
+    }
 
     virtual int select_action()=0;
 
     virtual void update_reward(int chosen_arm,double reward){
+
+        WinLockGuard lock(&agent_cs);
         pull_counts[chosen_arm]++;
         int n=pull_counts[chosen_arm];
         double current_q=q_values[chosen_arm];
@@ -34,6 +63,7 @@ public:
     EpsilonGreedy(int arms,double eps):Agent(arms),epsilon(eps),rng(std::random_device{}()),dist(0.0,1.0){}
 
     int select_action() override{
+        WinLockGuard lock(&agent_cs);
         if(dist(rng)<epsilon){
             std:: uniform_int_distribution<int>arm_dist(0,num_arms-1);
             return arm_dist(rng);
@@ -57,6 +87,7 @@ public:
     UCB1(int arms,double exploration_param=2.0): Agent(arms),c(exploration_param), total_steps(0){}
 
     int select_action() override{
+        WinLockGuard lock(&agent_cs);
         total_steps++;
 
         int best_arm=0;
@@ -96,6 +127,8 @@ public:
     ThompsonSampling(int arms): Agent(arms),alpha(arms,1.0),beta(arms,1.0),rng(std::random_device{}()){}
 
     int select_action() override{
+
+        WinLockGuard lock(&agent_cs);
         int best_arm=0;
         double max_sample= -1.0;
 
@@ -111,13 +144,12 @@ public:
     }
 
     void update_reward(int chosen_arm,double reward) override{
-        Agent:: update_reward(chosen_arm,reward);
-
-        if(reward==1.0){
-            alpha[chosen_arm]+=1.0;
-        }else{
-            beta[chosen_arm]+=1.0;
-        }
+        
+        WinLockGuard lock(&agent_cs);
+        pull_counts[chosen_arm]++;
+        int n=pull_counts[chosen_arm];
+        double current_q=q_values[chosen_arm];
+        q_values[chosen_arm]=current_q+(1.0/n)*(reward-current_q);
     }
 
 };

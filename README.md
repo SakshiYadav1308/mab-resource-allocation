@@ -99,6 +99,18 @@ python plot_trace.py
 python plot_gradual.py
 ```
 
+## 🛡️ Production Hardening: Concurrency & Thread Safety
+
+In a live CDN or high-frequency trading environment, a Multi-Armed Bandit engine will be hit by thousands of concurrent asynchronous requests. Standard C++ implementations suffer from severe race conditions if two threads attempt to read and update an arm's Q-value at the exact same microsecond.
+
+To solve this, the `mab_agent.hpp` library has been fortified with OS-level concurrency locks. Due to compiler constraints with MinGW POSIX threads, we bypassed `std::mutex` and implemented native **Windows API `CRITICAL_SECTION`** locks wrapped in a custom RAII (`Resource Acquisition Is Initialization`) class. This ensures thread-safe mathematical updates with zero memory leaks, proven via our multi-threaded stress tests.
+
+To run the concurrency stress test:
+```bash
+g++ tests/concurrency_test.cpp -o tests/run_concurrency
+tests\run_concurrency.exe
+```
+
 ## 🚀 Future Scope & Architectural Decisions
 
 The C++ trace-driven architecture is fully decoupled from the synthetic environment. The immediate next phase is to deploy the data ingestion engine on real-world Content Delivery Network (CDN) latency datasets to verify regret bounds against live internet traffic.
@@ -110,3 +122,6 @@ To achieve O(1) optimal action selection, a **Max-Heap (`std::priority_queue`)**
 
 * **Epsilon-Greedy:** Perfectly suited for a Priority Queue. A server's average win rate only updates when that specific server is pulled, allowing for an efficient O(log n) heap update.
 * **UCB1:** Must remain a `std::vector`. The UCB formula includes the total requests globally. Every time *any* server is pulled, the global total increases, which alters the upper confidence bound of every single node in the network simultaneously. Rebuilding the entire heap on every request would cost O(n), negating the structural advantage of the queue.
+
+### Future Mathematical Optimizations: Segment Trees
+To bypass the O(n) global time bottleneck in UCB1 mentioned above, future iterations of this engine will utilize a **Segment Tree (or Fenwick Tree)**. By propagating the global total time updates through the tree branches dynamically, we can reduce the UCB1 selection and update time complexity down to O(log n), allowing the engine to scale to millions of active nodes seamlessly.
